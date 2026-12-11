@@ -5,6 +5,7 @@ pub mod account;
 pub mod config_dir;
 pub mod doctor;
 pub mod format;
+pub mod launch;
 pub mod output;
 pub mod registry;
 pub mod snapshot;

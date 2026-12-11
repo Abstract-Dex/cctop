@@ -12,13 +12,15 @@ mod style;
 mod table;
 
 use crate::format;
+use crate::launch::{self, Environment, OpenIn, Target};
 use crate::snapshot::{Options, Poller, epoch_secs};
 use app::{Action, App};
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::Terminal;
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use std::io::Stdout;
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How often the busy spinner advances.
@@ -26,7 +28,9 @@ const SPINNER_FRAME: Duration = Duration::from_millis(100);
 
 /// Everything the live screen needs from the command line.
 pub struct Settings {
+    /// How to poll. `since` is the `--since` value; `a` switches to all history.
     pub opts: Options,
+    pub open_in: OpenIn,
     pub interval: Duration,
     pub private: bool,
     pub signed_in: bool,
@@ -57,6 +61,14 @@ fn main_loop(
 ) -> anyhow::Result<()> {
     let started = Instant::now();
     let mut next_poll = Instant::now() + settings.interval;
+    let opts = |app: &App| Options {
+        since: if app.all_history {
+            None
+        } else {
+            settings.opts.since
+        },
+        ..settings.opts.clone()
+    };
     loop {
         app.tick = (started.elapsed().as_millis() / SPINNER_FRAME.as_millis()) as usize;
         let clock = format::clock(epoch_secs(SystemTime::now()));
@@ -76,27 +88,95 @@ fn main_loop(
         if event::poll(timeout)? {
             let action = match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
+                Event::Mouse(mouse) => app.on_mouse(mouse, Instant::now()),
                 _ => Action::None,
             };
-            if action == Action::Quit {
-                return Ok(());
+            match action {
+                Action::None => {}
+                Action::Quit => return Ok(()),
+                Action::Repoll => next_poll = Instant::now(),
+                Action::Open { id, fork } => {
+                    app.message = Some(open(terminal, app, settings, &id, fork)?);
+                    next_poll = Instant::now();
+                }
             }
         }
         if Instant::now() >= next_poll {
-            app.set_snapshot(poller.poll(&settings.opts));
+            app.set_snapshot(poller.poll(&opts(app)));
             next_poll = Instant::now() + settings.interval;
         }
     }
 }
 
-/// Raw mode and the alternate screen.
+/// Opens a session and returns the status line to show. Only errors that
+/// leave the terminal unusable are returned as `Err`.
+fn open(
+    terminal: &mut Term,
+    app: &App,
+    settings: &Settings,
+    id: &str,
+    fork: bool,
+) -> anyhow::Result<String> {
+    let Some(session) = app.session(id) else {
+        return Ok("That session is gone".to_string());
+    };
+    let Some(folder) = session.folder.clone() else {
+        return Ok("This session's folder is unknown".to_string());
+    };
+    // The displayed name: redacted in privacy mode, also for the tmux window.
+    let name = app
+        .view()
+        .sessions
+        .iter()
+        .find(|s| s.id == id)
+        .map_or(id, |s| &s.name)
+        .to_string();
+    let launcher = launch::pick(settings.open_in, &Environment::current());
+    let target = Target {
+        id,
+        folder: Path::new(&folder),
+        name: &name,
+        fork,
+    };
+    let plan = match launch::plan(launcher, &target) {
+        Ok(plan) => plan,
+        Err(message) => return Ok(message),
+    };
+    let what = if fork {
+        format!("a fork of {name}")
+    } else {
+        name.clone()
+    };
+    if plan.foreground {
+        // `here`: hand the terminal to claude, take it back when it exits.
+        leave();
+        let result = launch::start(&plan);
+        enter_modes()?;
+        terminal.clear()?;
+        return Ok(match result {
+            Ok(()) => format!("Back from {what}"),
+            Err(message) => message,
+        });
+    }
+    Ok(match launch::start(&plan) {
+        Ok(()) => format!("Opened {what} {}", launcher.place()),
+        Err(message) => message,
+    })
+}
+
+/// Raw mode, the alternate screen and mouse capture.
 fn enter() -> anyhow::Result<Term> {
-    terminal::enable_raw_mode()?;
-    crossterm::execute!(std::io::stdout(), EnterAlternateScreen)?;
+    enter_modes()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     terminal.hide_cursor()?;
     terminal.clear()?;
     Ok(terminal)
+}
+
+fn enter_modes() -> anyhow::Result<()> {
+    terminal::enable_raw_mode()?;
+    crossterm::execute!(std::io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    Ok(())
 }
 
 /// Undoes `enter`. Safe to call more than once; errors are ignored because
@@ -104,6 +184,7 @@ fn enter() -> anyhow::Result<Term> {
 fn leave() {
     let _ = crossterm::execute!(
         std::io::stdout(),
+        DisableMouseCapture,
         LeaveAlternateScreen,
         crossterm::cursor::Show
     );

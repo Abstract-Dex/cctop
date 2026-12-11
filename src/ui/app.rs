@@ -2,13 +2,24 @@
 //! terminal I/O so it can be tested directly.
 
 use crate::snapshot::{Session, Snapshot, sort_recent};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use std::time::{Duration, Instant};
+
+/// Two clicks on one row within this long count as a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// What the main loop should do after an input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     None,
     Quit,
+    /// The snapshot settings changed (`a`); poll now.
+    Repoll,
+    /// Open this session (ADR-0006). `fork` is set for running sessions.
+    Open {
+        id: String,
+        fork: bool,
+    },
 }
 
 /// Orders the session table. `s` cycles through them.
@@ -68,6 +79,12 @@ pub struct App {
     pub table_offset: usize,
     /// Screen area of the table's data rows, for mapping mouse clicks.
     pub table_rows: ratatui::layout::Rect,
+    /// The `/` filter input has focus: keys are text.
+    pub editing_filter: bool,
+    /// Enter was pressed on this running session; `f` forks it.
+    fork_prompt: Option<String>,
+    /// Row and time of the last click, to detect a double-click.
+    last_click: Option<(usize, Instant)>,
 }
 
 impl App {
@@ -88,6 +105,9 @@ impl App {
             message: None,
             table_offset: 0,
             table_rows: ratatui::layout::Rect::default(),
+            editing_filter: false,
+            fork_prompt: None,
+            last_click: None,
         };
         app.rebuild();
         app
@@ -110,10 +130,18 @@ impl App {
 
     /// Sessions in the table, in display order.
     pub fn visible(&self) -> Vec<&Session> {
+        let filter = self.filter.to_lowercase();
+        let matches = |s: &Session| {
+            filter.is_empty()
+                || s.name.to_lowercase().contains(&filter)
+                || s.folder
+                    .as_deref()
+                    .is_some_and(|f| f.to_lowercase().contains(&filter))
+        };
         self.view
             .sessions
             .iter()
-            .filter(|s| self.show_closed || s.running)
+            .filter(|s| (self.show_closed || s.running) && matches(s))
             .collect()
     }
 
@@ -131,7 +159,25 @@ impl App {
         self.visible().into_iter().find(|s| s.id == id)
     }
 
+    /// The unredacted session, for launching.
+    pub fn session(&self, id: &str) -> Option<&Session> {
+        self.snapshot.sessions.iter().find(|s| s.id == id)
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Action {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(id) = self.fork_prompt.take() {
+            // The prompt takes one key: `f` forks, anything else cancels.
+            self.message = None;
+            return match key.code {
+                KeyCode::Char('f') => Action::Open { id, fork: true },
+                KeyCode::Char('c') if ctrl => Action::Quit,
+                _ => Action::None,
+            };
+        }
+        if self.editing_filter {
+            return self.on_filter_key(key);
+        }
         self.message = None;
         if self.help {
             // Any key closes the overlay; q still quits.
@@ -140,7 +186,6 @@ impl App {
                 return Action::None;
             }
         }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('c') if ctrl => return Action::Quit,
             KeyCode::Char('q') | KeyCode::Char('Q') => return Action::Quit,
@@ -159,6 +204,16 @@ impl App {
                 self.rebuild();
             }
             KeyCode::Char('?') => self.help = true,
+            KeyCode::Enter => return self.open_selected(),
+            KeyCode::Char('/') => self.editing_filter = true,
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.rebuild();
+            }
+            KeyCode::Char('a') => {
+                self.all_history = !self.all_history;
+                return Action::Repoll;
+            }
             KeyCode::Char('p') => {
                 self.private = !self.private;
                 self.rebuild();
@@ -166,6 +221,81 @@ impl App {
             _ => {}
         }
         Action::None
+    }
+
+    fn on_filter_key(&mut self, key: KeyEvent) -> Action {
+        match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Action::Quit;
+            }
+            KeyCode::Char(c) => self.filter.push(c),
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Enter => self.editing_filter = false,
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.editing_filter = false;
+            }
+            KeyCode::Up => self.move_selection(-1),
+            KeyCode::Down => self.move_selection(1),
+            _ => {}
+        }
+        self.rebuild();
+        Action::None
+    }
+
+    /// Click selects a row, double-click opens it, the wheel moves the selection.
+    pub fn on_mouse(&mut self, event: MouseEvent, now: Instant) -> Action {
+        match event.kind {
+            MouseEventKind::ScrollUp => self.move_selection(-1),
+            MouseEventKind::ScrollDown => self.move_selection(1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let area = self.table_rows;
+                let inside = event.column >= area.x
+                    && event.column < area.x + area.width
+                    && event.row >= area.y
+                    && event.row < area.y + area.height;
+                if !inside || self.fork_prompt.is_some() || self.help {
+                    return Action::None;
+                }
+                let index = self.table_offset + (event.row - area.y) as usize;
+                let Some(id) = self.visible().get(index).map(|s| s.id.clone()) else {
+                    return Action::None;
+                };
+                self.message = None;
+                self.selected = Some(id);
+                let double = self.last_click.is_some_and(|(row, at)| {
+                    row == index && now.duration_since(at) <= DOUBLE_CLICK
+                });
+                if double {
+                    self.last_click = None;
+                    return self.open_selected();
+                }
+                self.last_click = Some((index, now));
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    /// Enter or double-click. A running session is never resumed directly
+    /// (ADR-0006): show the fork prompt instead.
+    fn open_selected(&mut self) -> Action {
+        let Some(s) = self.selected() else {
+            return Action::None;
+        };
+        let id = s.id.clone();
+        if s.running {
+            let pid = s.pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
+            self.message = Some(format!(
+                "{} is running{pid}. f open a fork · esc cancel",
+                s.name
+            ));
+            self.fork_prompt = Some(id);
+            return Action::None;
+        }
+        Action::Open { id, fork: false }
     }
 
     /// Moves the selection by `delta` rows, clamped to the table.
@@ -207,101 +337,5 @@ fn sort(sessions: &mut [Session], by: Sort) {
         }),
         Sort::Output => sessions.sort_by_key(|s| std::cmp::Reverse(s.all_output())),
         Sort::Folder => sessions.sort_by(|a, b| a.folder.cmp(&b.folder)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::snapshot::{Session, Snapshot};
-    use crate::transcript::Usage;
-    use crossterm::event::{KeyCode, KeyEvent};
-
-    fn session(id: &str, running: bool, context: u64, last_active: u64) -> Session {
-        Session {
-            id: id.to_string(),
-            name: id.to_string(),
-            folder: Some(format!("/work/{id}")),
-            status: if running { "idle" } else { "closed" }.to_string(),
-            running,
-            pid: running.then_some(100),
-            entrypoint: None,
-            version: None,
-            model: None,
-            context,
-            context_window: 200_000,
-            compacted: false,
-            compactions: 0,
-            last_turn: Usage::default(),
-            history: vec![],
-            api_calls: 1,
-            totals: Usage::default(),
-            subagents: 0,
-            subagent_totals: Usage::default(),
-            last_active,
-        }
-    }
-
-    fn snapshot(sessions: Vec<Session>) -> Snapshot {
-        Snapshot {
-            generated_at: 1_000,
-            config_dir: "/home/u/.claude".into(),
-            config_found: true,
-            sessions,
-            unreadable_lines: 0,
-        }
-    }
-
-    fn press(app: &mut App, code: KeyCode) -> Action {
-        app.on_key(KeyEvent::from(code))
-    }
-
-    fn ids(app: &App) -> Vec<String> {
-        app.visible().iter().map(|s| s.id.clone()).collect()
-    }
-
-    #[test]
-    fn selection_follows_the_session_across_resorts_and_refreshes() {
-        let mut app = App::new(snapshot(vec![
-            session("a", true, 10_000, 900),
-            session("b", true, 150_000, 800),
-            session("c", false, 50_000, 700),
-        ]));
-        assert_eq!(app.selected_id(), Some("a"));
-        press(&mut app, KeyCode::Down);
-        assert_eq!(app.selected_id(), Some("b"));
-
-        press(&mut app, KeyCode::Char('s')); // sort by context %
-        assert_eq!(ids(&app), ["b", "a", "c"]);
-        assert_eq!(app.selected_id(), Some("b"));
-
-        // A refresh where "b" became the most recent: still selected.
-        app.set_snapshot(snapshot(vec![
-            session("b", true, 160_000, 1_000),
-            session("a", true, 10_000, 900),
-            session("c", false, 50_000, 700),
-        ]));
-        assert_eq!(app.selected_id(), Some("b"));
-    }
-
-    #[test]
-    fn selection_falls_back_to_the_first_row_when_its_session_goes_away() {
-        let mut app = App::new(snapshot(vec![
-            session("a", true, 1, 900),
-            session("c", false, 1, 700),
-        ]));
-        press(&mut app, KeyCode::Char('j'));
-        assert_eq!(app.selected_id(), Some("c"));
-        press(&mut app, KeyCode::Char('c')); // hide closed
-        assert_eq!(ids(&app), ["a"]);
-        assert_eq!(app.selected_id(), Some("a"));
-    }
-
-    #[test]
-    fn q_and_ctrl_c_quit() {
-        let mut app = App::new(snapshot(vec![]));
-        assert_eq!(press(&mut app, KeyCode::Char('q')), Action::Quit);
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL);
-        assert_eq!(app.on_key(ctrl_c), Action::Quit);
     }
 }

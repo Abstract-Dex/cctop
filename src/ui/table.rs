@@ -91,7 +91,12 @@ fn columns(inner: u16) -> Vec<Col> {
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let rows = app.visible();
-    let mut title = format!(" {} sessions · sorted by {}", rows.len(), app.sort.label());
+    let plural = if rows.len() == 1 { "" } else { "s" };
+    let mut title = format!(
+        " {} session{plural} · sorted by {}",
+        rows.len(),
+        app.sort.label()
+    );
     if !app.filter.is_empty() {
         title.push_str(&format!(" · matching “{}”", app.filter));
     }

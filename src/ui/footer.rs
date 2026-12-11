@@ -22,7 +22,14 @@ const KEYS: &[(&str, &str)] = &[
 ];
 
 pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
-    let line = if let Some(message) = &app.message {
+    let line = if app.editing_filter {
+        Line::from(vec![
+            Span::styled(" / ", Style::new().add_modifier(Modifier::BOLD)),
+            Span::raw(app.filter.clone()),
+            Span::styled("▏", Style::new().fg(ACCENT)),
+            Span::styled("  ⏎ done · esc clear", Style::new().fg(DIM)),
+        ])
+    } else if let Some(message) = &app.message {
         Line::styled(format!(" {message}"), Style::new().fg(LABEL))
     } else {
         let mut spans = Vec::new();
