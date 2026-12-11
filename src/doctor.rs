@@ -60,7 +60,8 @@ pub fn render(report: &Report) -> String {
     );
     line(
         "Context window",
-        "200k, or 1M if the model asks for it or a session passes 200k; --window overrides"
+        "200k, or 1M if the model asks for it or a session passes 200k. A session on a 1M \
+         window shows a high percentage until then; --window overrides"
             .to_string(),
     );
     line(

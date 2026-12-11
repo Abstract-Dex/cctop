@@ -40,12 +40,51 @@ fn no_marker_appears_in_any_command_output() {
     }
 }
 
+/// Shown normally, hidden in privacy mode.
+const NAMES_AND_FOLDERS: &[&str] = &["fix-login", "Refactor parser", "/tmp/work"];
+
+#[test]
+fn no_marker_or_hidden_name_in_open_messages() {
+    // The fixture folders do not exist, so every open fails with a message,
+    // the path most likely to echo a folder.
+    let f = fixture();
+    let cases: &[&[&str]] = &[
+        &["open", SUBAGENTS],
+        &["open", RUNNING],
+        &["open", RUNNING, "--fork"],
+        &["open", DUPES, "--fork"],
+        &["open", "not-a-uuid"],
+    ];
+    for case in cases {
+        for private in [false, true] {
+            let mut args = case.to_vec();
+            args.extend(["--open-in", "here"]);
+            if private {
+                args.push("--private");
+            }
+            let out = f.run_any(&args);
+            let text = String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success(),
+                "{args:?} should not open anything: {text}"
+            );
+            assert_clean(&format!("{args:?}"), &text);
+            if private {
+                for hidden in NAMES_AND_FOLDERS {
+                    assert!(!text.contains(hidden), "{args:?} shows {hidden:?}: {text}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn privacy_mode_hides_names_and_folders() {
     let f = fixture();
     for args in [["--json", "--private"], ["list", "--private"]] {
         let out = f.stdout(&args);
-        for shown_normally in ["fix-login", "Refactor parser", "/tmp/work"] {
+        for shown_normally in NAMES_AND_FOLDERS {
             assert!(
                 !out.contains(shown_normally),
                 "{args:?} shows {shown_normally:?}:\n{out}"

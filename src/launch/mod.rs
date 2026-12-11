@@ -5,11 +5,13 @@
 //! two AppleScript launchers, where `shell_quote` and `applescript_string`
 //! are the only way data gets into the script.
 
-use std::path::{Path, PathBuf};
+use crate::snapshot::Session;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
+mod plan;
 mod quote;
-use quote::window_name;
+pub use plan::{Mode, Plan, Target, plan};
 pub use quote::{applescript_string, is_uuid, shell_quote};
 
 /// `--open-in`: where opened sessions run.
@@ -81,114 +83,57 @@ pub fn pick(open_in: OpenIn, env: &Environment) -> Launcher {
     }
 }
 
-/// The session to open.
-pub struct Target<'a> {
-    pub id: &'a str,
-    /// The session's working folder; `claude --resume` looks sessions up by it.
-    pub folder: &'a Path,
-    /// Shown as the tmux window name. Pass the redacted name in privacy mode.
-    pub name: &'a str,
-    /// Open a fork (`--fork-session`) instead of resuming. Required for a
-    /// running session: two processes writing one transcript would corrupt it.
-    pub fork: bool,
-}
-
-/// A command ready to start.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Plan {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: PathBuf,
-    /// cctop hands the terminal to this command and waits (the `here` launcher).
-    pub foreground: bool,
-    /// Started and left running; cctop does not wait (the `desktop` launcher).
-    pub detached: bool,
-}
-
-/// Builds the command a launcher would run, after checking the id is a UUID
-/// and the folder exists. Errors are short messages for the status line.
-pub fn plan(launcher: Launcher, target: &Target) -> Result<Plan, String> {
-    if !is_uuid(target.id) {
-        return Err(format!("Not a session id: {}", target.id));
-    }
-    if !target.folder.is_dir() {
+/// Checks a session can be opened as asked, picks the launcher and plans the
+/// command. Shared by Enter on the screen and `cctop open`. `name` is the
+/// name as displayed (redacted in privacy mode).
+pub fn prepare(
+    session: &Session,
+    name: &str,
+    fork: bool,
+    private: bool,
+    open_in: OpenIn,
+) -> Result<(Launcher, Plan), String> {
+    if session.running && !fork {
+        // Two processes writing one transcript would corrupt it (ADR-0006).
+        let pid = session
+            .pid
+            .map(|p| format!(" (pid {p})"))
+            .unwrap_or_default();
         return Err(format!(
-            "Folder no longer exists: {}",
-            target.folder.display()
+            "{name} is running{pid}; open a fork instead (f, or --fork)"
         ));
     }
-    let folder = target
-        .folder
-        .to_str()
-        .ok_or("Folder name is not valid UTF-8")?;
-    let mut claude = vec!["--resume".to_string(), target.id.to_string()];
-    if target.fork {
-        claude.push("--fork-session".to_string());
+    if !session.running && fork {
+        return Err(format!("{name} is not running; open it without forking"));
     }
-    let plan = |program: &str, args: Vec<String>, foreground: bool, detached: bool| Plan {
-        program: program.to_string(),
-        args,
-        cwd: target.folder.to_path_buf(),
-        foreground,
-        detached,
+    let Some(folder) = session.folder.as_deref() else {
+        return Err(format!("The folder of {name} is unknown"));
     };
-    Ok(match launcher {
-        Launcher::Here => plan("claude", claude, true, false),
-        Launcher::Tmux => {
-            // With more than one argument after `--`, tmux runs the command
-            // directly rather than through a shell.
-            let mut args: Vec<String> = [
-                "new-window",
-                "-c",
-                folder,
-                "-n",
-                &window_name(target.name),
-                "--",
-                "claude",
-            ]
-            .map(String::from)
-            .to_vec();
-            args.extend(claude);
-            plan("tmux", args, false, false)
-        }
-        Launcher::Terminal | Launcher::Iterm => {
-            // A line break would end the AppleScript string's command early in
-            // the new window's shell; refuse rather than reason about it.
-            if folder.chars().any(char::is_control) {
-                return Err("Folder name has a line break; use --open-in here or tmux".to_string());
-            }
-            let mut words = vec![shell_quote("claude")];
-            words.extend(claude.iter().map(|a| shell_quote(a)));
-            let shell = format!("cd {} && {}", shell_quote(folder), words.join(" "));
-            let script = if launcher == Launcher::Terminal {
-                format!(
-                    "tell application \"Terminal\"\n    activate\n    do script {}\nend tell",
-                    applescript_string(&shell)
-                )
-            } else {
-                format!(
-                    "tell application \"iTerm\"\n    activate\n    set newWindow to (create window with default profile)\n    tell current session of newWindow to write text {}\nend tell",
-                    applescript_string(&shell)
-                )
-            };
-            plan("osascript", vec!["-e".to_string(), script], false, false)
-        }
-        Launcher::Desktop => {
-            if target.fork {
-                // `--desktop` with `--fork-session` is not an allowlisted command.
-                return Err(
-                    "Forking into the desktop app is not supported; use another --open-in"
-                        .to_string(),
-                );
-            }
-            let mut args = vec!["--desktop".to_string()];
-            args.extend(claude);
-            plan("claude", args, false, true)
-        }
-    })
+    let launcher = pick(open_in, &Environment::current());
+    let target = Target {
+        id: &session.id,
+        folder: Path::new(folder),
+        name,
+        fork,
+        private,
+    };
+    Ok((launcher, plan(launcher, &target)?))
 }
 
-/// Starts a planned command. For `here` the caller must hand over the
+/// The status line after a successful open.
+pub fn opened(launcher: Launcher, name: &str, fork: bool) -> String {
+    let what = if fork {
+        format!("a fork of {name}")
+    } else {
+        name.to_string()
+    };
+    match launcher {
+        Launcher::Here => format!("Back from {what}"),
+        _ => format!("Opened {what} {}", launcher.place()),
+    }
+}
+
+/// Starts a planned command. For `Foreground` the caller must hand over the
 /// terminal first; this waits until `claude` exits.
 pub fn start(plan: &Plan) -> Result<(), String> {
     if !on_path("claude") {
@@ -200,32 +145,53 @@ pub fn start(plan: &Plan) -> Result<(), String> {
         std::io::ErrorKind::NotFound => format!("`{}` not found on PATH", plan.program),
         _ => format!("Could not start {}: {e}", plan.program),
     };
-    if plan.foreground {
-        command.status().map_err(not_found)?;
-        return Ok(());
-    }
-    if plan.detached {
-        // Not waited for: the desktop app keeps it as long as it likes.
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(not_found)?;
-        return Ok(());
-    }
-    // tmux and osascript return as soon as the window is open.
-    let output = command.stdin(Stdio::null()).output().map_err(not_found)?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let first = stderr.lines().next().unwrap_or("").trim();
-        return Err(format!(
-            "{} failed: {}",
-            plan.program,
-            crate::format::truncate(first, 80)
-        ));
+    match plan.mode {
+        Mode::Foreground => {
+            let _guard = IgnoreInterrupt::new();
+            command.status().map_err(not_found)?;
+        }
+        Mode::Detached => {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(not_found)?;
+        }
+        Mode::UntilOpened => {
+            let output = command.stdin(Stdio::null()).output().map_err(not_found)?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let first = stderr.lines().next().unwrap_or("").trim();
+                let first = crate::format::truncate(first, 80);
+                return Err(format!("{} failed: {first}", plan.program));
+            }
+        }
     }
     Ok(())
+}
+
+/// While `claude` runs in the foreground, Ctrl-C reaches the whole process
+/// group, cctop included. A do-nothing handler keeps cctop alive. Unlike
+/// `SIG_IGN`, a handler is reset to the default on exec, so `claude` still
+/// gets Ctrl-C as usual. Dropping the guard puts the old handler back.
+struct IgnoreInterrupt(libc::sighandler_t);
+
+extern "C" fn do_nothing(_: libc::c_int) {}
+
+impl IgnoreInterrupt {
+    fn new() -> Self {
+        let handler = do_nothing as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // SAFETY: installs a handler that does nothing, which is async-signal-safe.
+        IgnoreInterrupt(unsafe { libc::signal(libc::SIGINT, handler) })
+    }
+}
+
+impl Drop for IgnoreInterrupt {
+    fn drop(&mut self) {
+        // SAFETY: restores the handler `signal` returned in `new`.
+        unsafe { libc::signal(libc::SIGINT, self.0) };
+    }
 }
 
 /// Whether `program` is an executable file in a `PATH` folder. Looks at
@@ -244,133 +210,6 @@ fn on_path(program: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const ID: &str = "0b6f1e2a-1111-4c3d-9e8f-aaaaaaaaaaaa";
-
-    fn target(folder: &Path, fork: bool) -> Target<'_> {
-        Target {
-            id: ID,
-            folder,
-            name: "my-api",
-            fork,
-        }
-    }
-
-    fn strings(args: &[&str]) -> Vec<String> {
-        args.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn here_runs_claude_in_the_session_folder_and_waits() {
-        let dir = tempfile::tempdir().unwrap();
-        let plan = plan(Launcher::Here, &target(dir.path(), false)).unwrap();
-        assert_eq!(plan.program, "claude");
-        assert_eq!(plan.args, strings(&["--resume", ID]));
-        assert_eq!(plan.cwd, dir.path());
-        assert!(plan.foreground);
-
-        let fork = plan_args(Launcher::Here, dir.path(), true);
-        assert_eq!(fork, strings(&["--resume", ID, "--fork-session"]));
-    }
-
-    fn plan_args(launcher: Launcher, folder: &Path, fork: bool) -> Vec<String> {
-        plan(launcher, &target(folder, fork)).unwrap().args
-    }
-
-    #[test]
-    fn tmux_passes_every_argument_separately() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().to_str().unwrap();
-        let plan = plan(Launcher::Tmux, &target(dir.path(), true)).unwrap();
-        assert_eq!(plan.program, "tmux");
-        assert_eq!(
-            plan.args,
-            strings(&[
-                "new-window",
-                "-c",
-                folder,
-                "-n",
-                "my-api",
-                "--",
-                "claude",
-                "--resume",
-                ID,
-                "--fork-session"
-            ])
-        );
-        assert!(!plan.foreground);
-    }
-
-    #[test]
-    fn terminal_and_iterm_run_a_quoted_cd_and_claude() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("it's a \"dir\"");
-        std::fs::create_dir(&folder).unwrap();
-        let q = shell_quote(folder.to_str().unwrap());
-        let shell = format!("cd {q} && 'claude' '--resume' '{ID}'");
-
-        let terminal = plan(Launcher::Terminal, &target(&folder, false)).unwrap();
-        assert_eq!(terminal.program, "osascript");
-        assert_eq!(terminal.args[0], "-e");
-        assert_eq!(
-            terminal.args[1],
-            format!(
-                "tell application \"Terminal\"\n    activate\n    do script {}\nend tell",
-                applescript_string(&shell)
-            )
-        );
-
-        let iterm = plan(Launcher::Iterm, &target(&folder, false)).unwrap();
-        assert_eq!(iterm.program, "osascript");
-        assert!(iterm.args[1].starts_with("tell application \"iTerm\""));
-        assert!(iterm.args[1].contains(&format!("write text {}", applescript_string(&shell))));
-    }
-
-    #[test]
-    fn desktop_starts_claude_desktop_detached() {
-        let dir = tempfile::tempdir().unwrap();
-        let plan = plan(Launcher::Desktop, &target(dir.path(), false)).unwrap();
-        assert_eq!(plan.program, "claude");
-        assert_eq!(plan.args, strings(&["--desktop", "--resume", ID]));
-        assert!(!plan.foreground);
-        // Not in the allowlisted commands (docs/data-sources.md).
-        assert!(super::plan(Launcher::Desktop, &target(dir.path(), true)).is_err());
-    }
-
-    #[test]
-    fn applescript_launchers_refuse_folders_with_line_breaks() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("a\nb");
-        std::fs::create_dir(&folder).unwrap();
-        assert!(plan(Launcher::Terminal, &target(&folder, false)).is_err());
-        assert!(plan(Launcher::Iterm, &target(&folder, false)).is_err());
-        // Argument-list launchers have no string to break.
-        assert!(plan(Launcher::Tmux, &target(&folder, false)).is_ok());
-    }
-
-    #[test]
-    fn rejects_an_id_that_is_not_a_uuid_and_a_missing_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        for bad in [
-            "",
-            "abc",
-            "0b6f1e2a-1111-4c3d-9e8f-aaaaaaaaaaa",
-            "0b6f1e2a-1111-4c3d-9e8f-aaaaaaaaaaaz",
-            "--help",
-            "0b6f1e2a 1111-4c3d-9e8f-aaaaaaaaaaaa",
-        ] {
-            let t = Target {
-                id: bad,
-                folder: dir.path(),
-                name: "x",
-                fork: false,
-            };
-            assert!(plan(Launcher::Here, &t).is_err(), "{bad:?} accepted");
-        }
-        let gone = dir.path().join("gone");
-        let err = plan(Launcher::Here, &target(&gone, false)).unwrap_err();
-        assert!(err.starts_with("Folder no longer exists"), "{err}");
-    }
 
     #[test]
     fn auto_picks_tmux_then_iterm_then_terminal_then_here() {

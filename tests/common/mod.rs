@@ -60,7 +60,19 @@ impl Fixture {
     /// Runs the cctop binary against this fixture with a clean environment:
     /// no API key, no `claude` on PATH, HOME pointing at the fixture home.
     pub fn run(&self, args: &[&str]) -> Output {
-        let output = Command::new(env!("CARGO_BIN_EXE_cctop"))
+        let output = self.run_any(args);
+        assert!(
+            output.status.success(),
+            "cctop {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
+    /// Like `run`, but a failing exit is fine. With PATH empty, `cctop open`
+    /// can never start `claude`, `tmux` or `osascript`.
+    pub fn run_any(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_cctop"))
             .arg("--config-dir")
             .arg(&self.config)
             .args(args)
@@ -68,13 +80,7 @@ impl Fixture {
             .env("HOME", &self.home)
             .env("PATH", "")
             .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "cctop {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
+            .unwrap()
     }
 
     pub fn stdout(&self, args: &[&str]) -> String {

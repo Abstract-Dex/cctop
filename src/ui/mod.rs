@@ -12,7 +12,7 @@ mod style;
 mod table;
 
 use crate::format;
-use crate::launch::{self, Environment, OpenIn, Target};
+use crate::launch::{self, Mode, OpenIn};
 use crate::snapshot::{Options, Poller, epoch_secs};
 use app::{Action, App};
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
@@ -20,7 +20,6 @@ use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::Terminal;
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use std::io::Stdout;
-use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How often the busy spinner advances.
@@ -76,7 +75,7 @@ fn main_loop(
 
         // Wake for the spinner only while something is busy; otherwise once a
         // second for the clock. This keeps idle CPU near zero.
-        let busy = app.view().running().any(|s| s.status == "busy");
+        let busy = app.view().running().any(|s| s.is_busy());
         let tick = if busy {
             SPINNER_FRAME
         } else {
@@ -117,49 +116,31 @@ fn open(
     id: &str,
     fork: bool,
 ) -> anyhow::Result<String> {
-    let Some(session) = app.session(id) else {
+    let (Some(session), Some(shown)) = (
+        app.session(id),
+        app.view().sessions.iter().find(|s| s.id == id),
+    ) else {
         return Ok("That session is gone".to_string());
     };
-    let Some(folder) = session.folder.clone() else {
-        return Ok("This session's folder is unknown".to_string());
-    };
     // The displayed name: redacted in privacy mode, also for the tmux window.
-    let name = app
-        .view()
-        .sessions
-        .iter()
-        .find(|s| s.id == id)
-        .map_or(id, |s| &s.name)
-        .to_string();
-    let launcher = launch::pick(settings.open_in, &Environment::current());
-    let target = Target {
-        id,
-        folder: Path::new(&folder),
-        name: &name,
-        fork,
-    };
-    let plan = match launch::plan(launcher, &target) {
-        Ok(plan) => plan,
+    let name = shown.name.as_str();
+    let (launcher, plan) = match launch::prepare(session, name, fork, app.private, settings.open_in)
+    {
+        Ok(prepared) => prepared,
         Err(message) => return Ok(message),
     };
-    let what = if fork {
-        format!("a fork of {name}")
-    } else {
-        name.clone()
-    };
-    if plan.foreground {
+    let result = if plan.mode == Mode::Foreground {
         // `here`: hand the terminal to claude, take it back when it exits.
         leave();
         let result = launch::start(&plan);
         enter_modes()?;
         terminal.clear()?;
-        return Ok(match result {
-            Ok(()) => format!("Back from {what}"),
-            Err(message) => message,
-        });
-    }
-    Ok(match launch::start(&plan) {
-        Ok(()) => format!("Opened {what} {}", launcher.place()),
+        result
+    } else {
+        launch::start(&plan)
+    };
+    Ok(match result {
+        Ok(()) => launch::opened(launcher, name, fork),
         Err(message) => message,
     })
 }

@@ -48,7 +48,7 @@ pub fn panel(title: Line<'static>) -> Block<'static> {
 fn draw_header(frame: &mut Frame, app: &App, area: Rect, clock: &str) {
     let view = app.view();
     let running: Vec<&Session> = view.running().collect();
-    let busy = running.iter().filter(|s| s.status == "busy").count();
+    let busy = running.iter().filter(|s| s.is_busy()).count();
     let held: u64 = running.iter().map(|s| s.context).sum();
     let output: u64 = view.sessions.iter().map(Session::all_output).sum();
     let fullest = running

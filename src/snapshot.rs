@@ -77,6 +77,11 @@ impl Session {
         self.context as f64 / self.context_window as f64
     }
 
+    /// The model is working (registry status `busy`).
+    pub fn is_busy(&self) -> bool {
+        self.status == "busy"
+    }
+
     /// Output tokens of the session and its subagents.
     pub fn all_output(&self) -> u64 {
         self.totals.output + self.subagent_totals.output

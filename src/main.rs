@@ -2,7 +2,7 @@
 //! this file only wires flags to them.
 
 use anyhow::Result;
-use cctop::launch::{self, Environment, OpenIn, Target};
+use cctop::launch::{self, Mode, OpenIn};
 use cctop::snapshot::short_id;
 use cctop::snapshot::{Options, Poller, Snapshot, parse_since};
 use cctop::{account, config_dir, doctor, output, ui};
@@ -136,40 +136,14 @@ fn open(opts: &Options, open_in: OpenIn, private: bool, id: &str, fork: bool) ->
     };
     let snapshot = Poller::new().poll(&all);
     let Some(session) = snapshot.sessions.iter().find(|s| s.id == id) else {
-        anyhow::bail!("no session with id {id} in {}", opts.config_dir.display());
+        anyhow::bail!("no session with id {id}");
     };
     let name = if private { short_id(id) } else { &session.name };
-    if session.running && !fork {
-        let pid = session
-            .pid
-            .map(|p| format!(" (pid {p})"))
-            .unwrap_or_default();
-        anyhow::bail!(
-            "{name} is running{pid}. Run `cctop open {id} --fork` to open a fork instead."
-        );
-    }
-    if !session.running && fork {
-        anyhow::bail!("{name} is not running; open it without --fork");
-    }
-    let Some(folder) = session.folder.as_deref() else {
-        anyhow::bail!("the folder of {name} is unknown");
-    };
-    let launcher = launch::pick(open_in, &Environment::current());
-    let target = Target {
-        id,
-        folder: folder.as_ref(),
-        name,
-        fork,
-    };
-    let plan = launch::plan(launcher, &target).map_err(anyhow::Error::msg)?;
+    let (launcher, plan) =
+        launch::prepare(session, name, fork, private, open_in).map_err(anyhow::Error::msg)?;
     launch::start(&plan).map_err(anyhow::Error::msg)?;
-    if !plan.foreground {
-        let what = if fork {
-            format!("a fork of {name}")
-        } else {
-            name.to_string()
-        };
-        println!("Opened {what} {}", launcher.place());
+    if plan.mode != Mode::Foreground {
+        println!("{}", launch::opened(launcher, name, fork));
     }
     Ok(())
 }

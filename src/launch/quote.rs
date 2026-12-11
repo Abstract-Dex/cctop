@@ -88,5 +88,7 @@ mod tests {
         assert_eq!(applescript_string(r#"say "hi""#), r#""say \"hi\"""#);
         assert_eq!(applescript_string(r"a\b"), r#""a\\b""#);
         assert_eq!(applescript_string(r#"'\''"#), r#""'\\''""#);
+        // Not special inside an AppleScript string: passed through unchanged.
+        assert_eq!(applescript_string("a b $(x) `y`"), "\"a b $(x) `y`\"");
     }
 }

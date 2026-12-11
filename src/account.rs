@@ -33,11 +33,15 @@ struct OauthAccount {
     billing_type: Option<String>,
 }
 
-/// Checks `<config folder>/.claude.json` (where Claude Code keeps it when
-/// `CLAUDE_CONFIG_DIR` is set), then `~/.claude.json`, then the API key.
+/// Checks `~/.claude.json`, plus `<config folder>/.claude.json` when the
+/// config folder is not the default `~/.claude` (Claude Code is believed to
+/// keep it there when `CLAUDE_CONFIG_DIR` is set), then the API key. Only
+/// those two paths are on the allowlist (docs/data-sources.md).
 pub fn detect(config_dir: &Path, home: Option<&Path>) -> SignIn {
+    let default_dir = home.map(|h| h.join(".claude"));
+    let custom = default_dir.as_deref() != Some(config_dir);
     let candidates = [
-        Some(config_dir.join(".claude.json")),
+        custom.then(|| config_dir.join(".claude.json")),
         home.map(|h| h.join(".claude.json")),
     ];
     for path in candidates.into_iter().flatten() {
@@ -111,6 +115,25 @@ mod tests {
             SignIn::ClaudeAccount {
                 billing_type: Some("stripe_subscription".into())
             }
+        );
+    }
+
+    #[test]
+    fn reads_the_config_folder_copy_only_for_a_custom_config_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let default = home.path().join(".claude");
+        std::fs::create_dir(&default).unwrap();
+        std::fs::write(default.join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+        // Not on the allowlist for the default folder, so not read.
+        assert_ne!(
+            detect(&default, Some(home.path())),
+            SignIn::ClaudeAccount { billing_type: None }
+        );
+        let custom = tempfile::tempdir().unwrap();
+        std::fs::write(custom.path().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+        assert_eq!(
+            detect(custom.path(), Some(home.path())),
+            SignIn::ClaudeAccount { billing_type: None }
         );
     }
 
