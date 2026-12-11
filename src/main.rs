@@ -73,10 +73,13 @@ fn main() -> Result<()> {
 
     match cli.command {
         _ if cli.json => println!("{}", output::json(&snapshot())),
-        Some(Command::List) => print!(
-            "{}",
-            output::list(&snapshot(), std::io::stdout().is_terminal())
-        ),
+        Some(Command::List) => {
+            let color = std::io::stdout().is_terminal();
+            print!(
+                "{}",
+                output::list(&snapshot(), color, &since_label(opts.since))
+            );
+        }
         Some(Command::Doctor) => {
             let snap = snapshot();
             let report = doctor::Report {

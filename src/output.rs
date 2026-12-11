@@ -9,8 +9,9 @@ pub fn json(snapshot: &Snapshot) -> String {
 }
 
 /// The session table. `color` adds ANSI colours; pass false when stdout is
-/// not a terminal so pipes get plain text.
-pub fn list(snapshot: &Snapshot, color: bool) -> String {
+/// not a terminal so pipes get plain text. `since_label` ("in the last 24h")
+/// completes the message shown when there are no sessions.
+pub fn list(snapshot: &Snapshot, color: bool, since_label: &str) -> String {
     if !snapshot.config_found {
         return format!(
             "Claude Code not found: no folder at {}\n",
@@ -18,7 +19,7 @@ pub fn list(snapshot: &Snapshot, color: bool) -> String {
         );
     }
     if snapshot.sessions.is_empty() {
-        return "No sessions found.\n".to_string();
+        return format!("No sessions {since_label}\n");
     }
     let paint = |text: String, code: &str| {
         if color {
