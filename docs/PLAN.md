@@ -52,7 +52,6 @@ window, a new tmux window, or right there in place of cctop.
 - Bars and percentages: green below 60%, yellow to 85%, red above.
 - Busy sessions show a spinner; idle a green dot; closed a grey circle and dim text.
 - Columns drop as the terminal narrows; it must be usable at 80×24.
-- `reference/dashboard.py` renders very close to this and is a good guide.
 - Opening a running session shows a one-line prompt in the footer instead of
   launching (ADR-0006):
 

@@ -1,5 +1,5 @@
 //! Colours, in one place. 256-colour indexes, which every modern terminal
-//! supports; the values follow `reference/dashboard.py`.
+//! supports.
 
 use crate::format::{self, Level};
 use ratatui::style::Color;
