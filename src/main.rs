@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use cctop::snapshot::{Options, Poller, Snapshot, parse_since};
-use cctop::{account, config_dir, doctor, output};
+use cctop::{account, config_dir, doctor, output, ui};
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -87,7 +87,21 @@ fn main() -> Result<()> {
             };
             print!("{}", doctor::render(&report));
         }
-        None => anyhow::bail!("the live screen is not built yet; try `cctop list`"),
+        None => {
+            if !std::io::stdout().is_terminal() {
+                anyhow::bail!(
+                    "the live screen needs a terminal; try `cctop list` or `cctop --json`"
+                );
+            }
+            ui::run(ui::Settings {
+                interval: Duration::from_secs_f64(cli.interval.max(0.1)),
+                private: cli.private,
+                signed_in: account::detect(&opts.config_dir, config_dir::home_dir().as_deref())
+                    != account::SignIn::NotSignedIn,
+                since_label: since_label(opts.since),
+                opts,
+            })?;
+        }
     }
     Ok(())
 }

@@ -9,4 +9,5 @@ pub mod output;
 pub mod registry;
 pub mod snapshot;
 pub mod transcript;
+pub mod ui;
 pub mod window;

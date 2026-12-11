@@ -1,0 +1,28 @@
+---
+source: tests/ui.rs
+expression: "render_text(&mut app, 80, 24, \"08:43:46\")"
+---
+╭ ◆ cctop private ─────────────────────────────────────────────────────────────╮
+│ 3 running   2 busy   342k context held   131k output   88% fullest: bbbbbbbb │
+╰──────────────────────────────────────── /nonexistent-home/.claude · 08:43:46 ╯
+╭ 5 sessions · sorted by recent ───────────────────────────────────────────────╮
+│   Session               Status   Context                   Trend    Out Last │
+│ ▌ aaaaaaaa              ⠋ busy   ━━━━━━━━━━  90k/200k  45% ▂▂▂▂▃▄   28k   0s │
+│   bbbbbbbb              ⠋ busy   ━━━━━━━━━━ 176k/200k  88% ▅▆▆▆▇▇   35k   2m │
+│   cccccccc              ● idle   ━━━━━━━━━━  76k/200k  38%    ▂▂▃   27k   1d │
+│   eeeeeeee              ○ closed compacted, waiting for n…      ▆  9.0k   3h │
+│   dddddddd              ○ closed ━━━━━━━━━━ 125k/200k  62% ▅▅▅▅▅▅   32k   2d │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ ▌ aaaaaaaa ──────────────────────────────────────────────────────────────────╮
+│ context     90k  ━━━━━━━━━━━━━━━━━━━━ 45.0% of 200k                          │
+│   cached    87k  read from cache last turn                                   │
+│   new      2.9k  added last turn                                             │
+│ session     28k  output · 70k input · 1.23M cache read · 18 API calls        │
+│ subagents     —                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ select  ⏎ open  / filter  s sort  c closed  a all  p private  ? help  q quit

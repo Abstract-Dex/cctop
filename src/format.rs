@@ -39,6 +39,21 @@ pub fn truncate(text: &str, width: usize) -> String {
     cut
 }
 
+/// Local wall-clock time as `HH:MM:SS`, for the header.
+pub fn clock(epoch_secs: u64) -> String {
+    let time = epoch_secs as libc::time_t;
+    // SAFETY: localtime_r writes only into the `tm` we pass; a zeroed `tm` is
+    // a valid value of this plain C struct.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&time, &mut tm).is_null() {
+            return "--:--:--".to_string();
+        }
+        tm
+    };
+    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
 /// Colour band for a context fraction: below 60% ok, to 85% warn, above hot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
