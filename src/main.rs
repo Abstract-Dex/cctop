@@ -1,0 +1,113 @@
+//! Command line parsing and dispatch. Each command lives in its own module;
+//! this file only wires flags to them.
+
+use anyhow::Result;
+use cctop::snapshot::{Options, Poller, Snapshot, parse_since};
+use cctop::{account, config_dir, doctor, output};
+use clap::{Parser, Subcommand};
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// An htop-style monitor for the Claude Code sessions on this machine.
+/// Not affiliated with Anthropic.
+#[derive(Parser)]
+#[command(name = "cctop", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// Print one snapshot as JSON and exit.
+    #[arg(long)]
+    json: bool,
+
+    /// Claude config folder [default: $CLAUDE_CONFIG_DIR, else ~/.claude]
+    #[arg(long, value_name = "PATH", global = true)]
+    config_dir: Option<PathBuf>,
+
+    /// Context window in tokens for every session, instead of detecting it.
+    #[arg(long, value_name = "TOKENS", global = true)]
+    window: Option<u64>,
+
+    /// Show closed sessions active within this long (e.g. 30m, 24h, 7d), or `all`.
+    #[arg(long, value_name = "DURATION", default_value = "24h", global = true,
+          value_parser = |s: &str| parse_since(s).map(Since))]
+    since: Since,
+
+    /// Hide session names and folders (for screen sharing).
+    #[arg(long, global = true)]
+    private: bool,
+
+    /// Seconds between refreshes of the live screen.
+    #[arg(long, value_name = "SECONDS", default_value_t = 1.0)]
+    interval: f64,
+}
+
+/// `--since` parsed: `None` means all history. A newtype because clap reads a
+/// bare `Option<T>` field as "this flag is optional".
+#[derive(Clone, Copy)]
+struct Since(Option<Duration>);
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print the session table once and exit.
+    List,
+    /// Print what cctop detected: config folder, version, sign-in, counts.
+    Doctor,
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let opts = Options {
+        config_dir: config_dir::resolve(cli.config_dir.as_deref()),
+        window: cli.window,
+        since: cli.since.0,
+    };
+    let snapshot = || -> Snapshot {
+        let mut snap = Poller::new().poll(&opts);
+        if cli.private {
+            snap.redact();
+        }
+        snap
+    };
+
+    match cli.command {
+        _ if cli.json => println!("{}", output::json(&snapshot())),
+        Some(Command::List) => print!(
+            "{}",
+            output::list(&snapshot(), std::io::stdout().is_terminal())
+        ),
+        Some(Command::Doctor) => {
+            let snap = snapshot();
+            let report = doctor::Report {
+                snapshot: &snap,
+                claude_version: account::claude_version(),
+                sign_in: account::detect(&opts.config_dir, config_dir::home_dir().as_deref()),
+                since_label: since_label(opts.since),
+            };
+            print!("{}", doctor::render(&report));
+        }
+        None => anyhow::bail!("the live screen is not built yet; try `cctop list`"),
+    }
+    Ok(())
+}
+
+/// "in the last 24h" or "in all history", for messages about closed sessions.
+fn since_label(since: Option<Duration>) -> String {
+    match since {
+        None => "in all history".to_string(),
+        Some(d) => {
+            let s = d.as_secs();
+            let text = if s % 86_400 == 0 && s >= 2 * 86_400 {
+                format!("{}d", s / 86_400)
+            } else if s % 3_600 == 0 {
+                format!("{}h", s / 3_600)
+            } else if s % 60 == 0 {
+                format!("{}m", s / 60)
+            } else {
+                format!("{s}s")
+            };
+            format!("in the last {text}")
+        }
+    }
+}

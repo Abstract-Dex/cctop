@@ -1,0 +1,4 @@
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"SECRET-PROMPT refactor the parser"}}
+{"type":"assistant","isSidechain":false,"cwd":"/tmp/work/parser","requestedModel":"claude-sonnet-5-5","message":{"id":"msg_B1","model":"claude-sonnet-5-5","content":[{"type":"text","text":"SECRET-PROMPT"}],"usage":{"input_tokens":1,"cache_creation_input_tokens":500,"cache_read_input_tokens":9500,"output_tokens":50}}}
+{"type":"assistant","isSidechain":true,"cwd":"/tmp/work/parser","message":{"id":"msg_B2","model":"claude-haiku-5-5","content":[{"type":"text","text":"SECRET-PROMPT"}],"usage":{"input_tokens":7,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":20}}}
+{"type":"ai-title","aiTitle":"Refactor parser"}

@@ -1,0 +1,1 @@
+{"type":"assistant","isSidechain":true,"message":{"id":"msg_S2","model":"claude-haiku-5-5","content":[{"type":"text","text":"SECRET-PROMPT"}],"usage":{"output_tokens":30}}}

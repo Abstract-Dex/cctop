@@ -1,0 +1,1 @@
+{"numStartups":12,"userID":"SECRET-USERID-0001","oauthAccount":{"accountUuid":"SECRET-ACCOUNT-0001","emailAddress":"SECRET-EMAIL@example.com","organizationName":"SECRET-ORG","displayName":"SECRET-NAME","billingType":"stripe_subscription"},"projects":{"/tmp/work/fix-login":{"history":[{"display":"SECRET-PROMPT in history"}]}}}
