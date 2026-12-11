@@ -20,6 +20,7 @@ cctop opens these paths and nothing else (ADR-0002):
 | `~/.claude.json` (see below) | Signed-in check only |
 | env `CLAUDE_CONFIG_DIR` | Locating the config folder |
 | env `ANTHROPIC_API_KEY` | Whether it is set, never its value |
+| env `TMUX`, `TERM_PROGRAM`, `__CFBundleIdentifier` | Which terminal cctop runs in, for `--open-in auto` (ADR-0007) |
 | `claude --version` on `PATH` | Claude Code version, for `doctor` |
 
 Never open: `.credentials.json`, `remote/` (the desktop app keeps an access
@@ -163,7 +164,7 @@ and verify this on first build.
 
 ## Commands cctop runs
 
-Only when the user opens a session (ADR-0006), and only these:
+Only when the user opens a session (ADR-0006, ADR-0007), and only these:
 
 | Command | When |
 |---|---|
@@ -171,7 +172,8 @@ Only when the user opens a session (ADR-0006), and only these:
 | `claude --resume <id> --fork-session` | Forking a running session |
 | `claude --desktop --resume <id>` | `--open-in desktop` |
 | `tmux new-window -c <cwd> -n <name> -- claude …` | Inside tmux |
-| `osascript -e …` | macOS, to open a Terminal or iTerm2 window |
+| `osascript -e …` | macOS, to open a Terminal or iTerm2 window, or a Rex tab |
+| `open -na Ghostty.app --args --working-directory=<cwd> -e claude …` | macOS, to open a Ghostty window (ADR-0007) |
 | `claude --version` | `doctor` only |
 
 `claude --resume` finds sessions by the folder it runs in, so it is always

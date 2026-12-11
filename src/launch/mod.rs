@@ -17,12 +17,15 @@ pub use quote::{applescript_string, is_uuid, shell_quote};
 /// `--open-in`: where opened sessions run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum OpenIn {
-    /// tmux if inside tmux, else iTerm2 or Terminal on macOS, else here.
+    /// The terminal cctop runs in: tmux, iTerm2, Ghostty, Rex or Terminal;
+    /// in place for any other.
     Auto,
     Here,
     Tmux,
     Terminal,
     Iterm,
+    Ghostty,
+    Rex,
     Desktop,
 }
 
@@ -33,6 +36,8 @@ pub enum Launcher {
     Tmux,
     Terminal,
     Iterm,
+    Ghostty,
+    Rex,
     Desktop,
 }
 
@@ -44,6 +49,8 @@ impl Launcher {
             Launcher::Tmux => "in a new tmux window",
             Launcher::Terminal => "in a new Terminal window",
             Launcher::Iterm => "in a new iTerm2 window",
+            Launcher::Ghostty => "in a new Ghostty window",
+            Launcher::Rex => "in a new Rex tab",
             Launcher::Desktop => "in the Claude desktop app",
         }
     }
@@ -52,6 +59,10 @@ impl Launcher {
 /// The parts of the environment `auto` looks at.
 pub struct Environment {
     pub in_tmux: bool,
+    /// `__CFBundleIdentifier`: macOS sets it to the app that started the
+    /// shell (the terminal), and every program in that terminal inherits it.
+    pub bundle_id: Option<String>,
+    /// `TERM_PROGRAM`, which most terminals set to their own name.
     pub term_program: Option<String>,
     pub macos: bool,
 }
@@ -60,26 +71,49 @@ impl Environment {
     pub fn current() -> Self {
         Environment {
             in_tmux: std::env::var_os("TMUX").is_some_and(|v| !v.is_empty()),
+            bundle_id: std::env::var("__CFBundleIdentifier").ok(),
             term_program: std::env::var("TERM_PROGRAM").ok(),
             macos: cfg!(target_os = "macos"),
         }
     }
+
+    /// The macOS terminal app cctop runs in, if it is one cctop can open a
+    /// window in. The bundle id is checked first: Rex draws with Ghostty and
+    /// may report `TERM_PROGRAM=ghostty`.
+    fn host_terminal(&self) -> Option<Launcher> {
+        if !self.macos {
+            return None;
+        }
+        let by_bundle = match self.bundle_id.as_deref() {
+            Some("com.googlecode.iterm2") => Some(Launcher::Iterm),
+            Some("com.mitchellh.ghostty") => Some(Launcher::Ghostty),
+            Some("com.superlogical.rex") => Some(Launcher::Rex),
+            Some("com.apple.Terminal") => Some(Launcher::Terminal),
+            _ => None,
+        };
+        by_bundle.or(match self.term_program.as_deref() {
+            Some("iTerm.app") => Some(Launcher::Iterm),
+            Some("ghostty") => Some(Launcher::Ghostty),
+            Some("Apple_Terminal") => Some(Launcher::Terminal),
+            _ => None,
+        })
+    }
 }
 
-/// Resolves `--open-in` to a launcher; `auto` follows ADR-0006's order.
+/// Resolves `--open-in` to a launcher. `auto` opens in the terminal cctop
+/// runs in (ADR-0007): a new tmux window, else a new window or tab of the
+/// same terminal app, else in place.
 pub fn pick(open_in: OpenIn, env: &Environment) -> Launcher {
     match open_in {
         OpenIn::Here => Launcher::Here,
         OpenIn::Tmux => Launcher::Tmux,
         OpenIn::Terminal => Launcher::Terminal,
         OpenIn::Iterm => Launcher::Iterm,
+        OpenIn::Ghostty => Launcher::Ghostty,
+        OpenIn::Rex => Launcher::Rex,
         OpenIn::Desktop => Launcher::Desktop,
         OpenIn::Auto if env.in_tmux => Launcher::Tmux,
-        OpenIn::Auto if env.macos && env.term_program.as_deref() == Some("iTerm.app") => {
-            Launcher::Iterm
-        }
-        OpenIn::Auto if env.macos => Launcher::Terminal,
-        OpenIn::Auto => Launcher::Here,
+        OpenIn::Auto => env.host_terminal().unwrap_or(Launcher::Here),
     }
 }
 
@@ -211,29 +245,82 @@ fn on_path(program: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn auto_picks_tmux_then_iterm_then_terminal_then_here() {
-        let env = |tmux, term: Option<&str>, macos| Environment {
+    fn env(tmux: bool, bundle: Option<&str>, term: Option<&str>, macos: bool) -> Environment {
+        Environment {
             in_tmux: tmux,
+            bundle_id: bundle.map(String::from),
             term_program: term.map(String::from),
             macos,
-        };
+        }
+    }
+
+    #[test]
+    fn auto_opens_in_the_terminal_cctop_runs_in() {
+        let auto = |e: Environment| pick(OpenIn::Auto, &e);
+        // tmux first: a new window in the same tmux.
         assert_eq!(
-            pick(OpenIn::Auto, &env(true, Some("iTerm.app"), true)),
+            auto(env(true, Some("com.mitchellh.ghostty"), None, true)),
             Launcher::Tmux
         );
+        // The app that started the shell, by bundle id.
         assert_eq!(
-            pick(OpenIn::Auto, &env(false, Some("iTerm.app"), true)),
+            auto(env(false, Some("com.mitchellh.ghostty"), None, true)),
+            Launcher::Ghostty
+        );
+        assert_eq!(
+            auto(env(false, Some("com.superlogical.rex"), None, true)),
+            Launcher::Rex
+        );
+        assert_eq!(
+            auto(env(false, Some("com.googlecode.iterm2"), None, true)),
             Launcher::Iterm
         );
         assert_eq!(
-            pick(OpenIn::Auto, &env(false, Some("Apple_Terminal"), true)),
+            auto(env(false, Some("com.apple.Terminal"), None, true)),
             Launcher::Terminal
         );
-        assert_eq!(pick(OpenIn::Auto, &env(false, None, false)), Launcher::Here);
+        // The bundle id wins: Rex draws with Ghostty and may say so in TERM_PROGRAM.
         assert_eq!(
-            pick(OpenIn::Desktop, &env(true, None, false)),
+            auto(env(
+                false,
+                Some("com.superlogical.rex"),
+                Some("ghostty"),
+                true
+            )),
+            Launcher::Rex
+        );
+        // Without a bundle id, TERM_PROGRAM.
+        assert_eq!(
+            auto(env(false, None, Some("ghostty"), true)),
+            Launcher::Ghostty
+        );
+        assert_eq!(
+            auto(env(false, None, Some("iTerm.app"), true)),
+            Launcher::Iterm
+        );
+        assert_eq!(
+            auto(env(false, None, Some("Apple_Terminal"), true)),
+            Launcher::Terminal
+        );
+        // Any other terminal (an editor's, SSH, Linux): open in place, never
+        // in some other app.
+        assert_eq!(
+            auto(env(false, Some("dev.zed.Zed"), Some("zed"), true)),
+            Launcher::Here
+        );
+        assert_eq!(auto(env(false, None, None, true)), Launcher::Here);
+        assert_eq!(
+            auto(env(false, Some("com.mitchellh.ghostty"), None, false)),
+            Launcher::Here
+        );
+        // An explicit --open-in wins over everything.
+        assert_eq!(
+            pick(OpenIn::Desktop, &env(true, None, None, false)),
             Launcher::Desktop
+        );
+        assert_eq!(
+            pick(OpenIn::Rex, &env(false, None, None, true)),
+            Launcher::Rex
         );
     }
 }

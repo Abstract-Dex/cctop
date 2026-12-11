@@ -72,7 +72,8 @@ window, a new tmux window, or right there in place of cctop.
 
 Flags: `--config-dir <path>`, `--window <tokens>`, `--since <duration>`
 (default `24h`, or `all`), `--private`, `--interval <seconds>` (default `1`),
-`--open-in <auto|here|tmux|terminal|iterm|desktop>` (default `auto`, ADR-0006).
+`--open-in <auto|here|tmux|terminal|iterm|ghostty|rex|desktop>` (default `auto`,
+ADR-0006, ADR-0007).
 
 Keys: `↑↓`/`jk` select · `Enter` open · `/` filter by name or folder (`Esc`
 clears) · `s` cycle sort (recent, context %, output, folder) · `c` show or hide
@@ -129,7 +130,7 @@ Follow ADR-0006.
 
 - `launch.rs`: builds the `claude` argument list, picks a launcher, starts it.
   One small function per launcher: `here`, `tmux`, `terminal`, `iterm`,
-  `desktop`.
+  `desktop` (and `ghostty`, `rex`: ADR-0007).
 - `Enter`, double-click and `cctop open <id>`. For a running session, show the
   fork prompt in the footer instead of launching.
 - After launching, show a short status line ("Opened my-api in a new Terminal
@@ -160,4 +161,4 @@ Follow ADR-0006.
 ### Later (not v1)
 
 crates.io, Homebrew tap, Windows, Linux desktop terminals and other macOS
-terminals (Ghostty, WezTerm, kitty) for `--open-in`, a subagent tree view.
+terminals (WezTerm, kitty) for `--open-in`, a subagent tree view.

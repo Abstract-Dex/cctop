@@ -71,7 +71,8 @@ Opening a running session as a new session that starts from its history
 
 **Launcher**
 Where an opened session runs: `here` (in place of cctop), `tmux`, `terminal`
-(macOS Terminal.app), `iterm`, or `desktop` (the Claude desktop app).
+(macOS Terminal.app), `iterm`, `ghostty`, `rex`, or `desktop` (the Claude
+desktop app). `auto` picks the terminal cctop runs in (ADR-0007).
 
 **Privacy mode**
 A display mode (`p` key, `--private`) that hides session names and folder

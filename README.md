@@ -26,7 +26,7 @@ cctop open <id>       # open one session, as Enter does
 
 Flags: `--config-dir <path>`, `--window <tokens>`, `--since <duration>`
 (default `24h`, or `all`), `--private`, `--interval <seconds>`,
-`--open-in <auto|here|tmux|terminal|iterm|desktop>`.
+`--open-in <auto|here|tmux|terminal|iterm|ghostty|rex|desktop>`.
 
 Keys: `↑↓`/`jk` select · `Enter` open · `/` filter · `s` sort · `c` closed ·
 `a` all history · `p` privacy mode · `?` help · `q` quit. Click selects a row,
@@ -35,13 +35,14 @@ hold Option (macOS) or Shift (most Linux terminals) to select text anyway.
 
 ## Opening sessions
 
-Enter runs `claude --resume <id>` in the session's folder: in a new tmux window
-if you are inside tmux, else a new iTerm2 or Terminal window on macOS, else in
+Enter runs `claude --resume <id>` in the session's folder, in the terminal you
+run cctop in: a new tmux window if you are inside tmux, else a new window or
+tab of your terminal app on macOS (iTerm2, Ghostty, Rex or Terminal), else in
 place of cctop until `claude` exits. A running session is never resumed twice;
 cctop offers to open a fork (`--fork-session`) instead.
 
-On macOS, the first time cctop opens a Terminal or iTerm2 window, macOS asks
-whether your terminal may control that app (Automation permission). Allow it,
+On macOS, the first time cctop opens a Terminal, iTerm2 or Rex window, macOS
+asks whether your terminal may control that app (Automation permission). Allow it,
 or use `--open-in here` or `--open-in tmux`.
 
 ## Numbers

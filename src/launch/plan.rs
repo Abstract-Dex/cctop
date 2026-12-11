@@ -65,6 +65,8 @@ pub fn plan(launcher: Launcher, target: &Target) -> Result<Plan, String> {
         Launcher::Tmux => tmux(folder, target.name, claude),
         Launcher::Terminal => terminal(folder, &claude)?,
         Launcher::Iterm => iterm(folder, &claude)?,
+        Launcher::Ghostty => ghostty(folder, claude),
+        Launcher::Rex => rex(folder, &claude)?,
         Launcher::Desktop => desktop(target.fork, claude)?,
     };
     Ok(Plan {
@@ -126,6 +128,37 @@ fn iterm(folder: &str, claude: &[String]) -> Result<Command3, String> {
     ))
 }
 
+/// A new Ghostty window. Ghostty 1.2 on macOS has no AppleScript and its
+/// `+new-window` action is Linux-only, so this uses `open -na` (a new Ghostty
+/// process) with `-e`. Every argument stays separate: no shell string. The
+/// command gets the user's login PATH, checked on Ghostty 1.2.3.
+fn ghostty(folder: &str, claude: Vec<String>) -> Command3 {
+    let mut args: Vec<String> = ["-na", "Ghostty.app", "--args"].map(String::from).to_vec();
+    args.push(format!("--working-directory={folder}"));
+    args.extend(["-e", "claude"].map(String::from));
+    args.extend(claude);
+    ("open", args, Mode::UntilOpened)
+}
+
+/// A new Rex tab, through Rex's AppleScript `run command … at <folder>`.
+/// Rex runs the command line in the user's shell, so its words are quoted
+/// with `shell_quote`; the folder is a separate AppleScript string.
+fn rex(folder: &str, claude: &[String]) -> Result<Command3, String> {
+    refuse_line_breaks(folder)?;
+    let mut words = vec![shell_quote("claude")];
+    words.extend(claude.iter().map(|a| shell_quote(a)));
+    let script = format!(
+        "tell application \"Rex\"\n    activate\n    run command {} at {}\nend tell",
+        applescript_string(&words.join(" ")),
+        applescript_string(folder)
+    );
+    Ok((
+        "osascript",
+        vec!["-e".to_string(), script],
+        Mode::UntilOpened,
+    ))
+}
+
 /// `claude --desktop --resume <id>`, left running.
 fn desktop(fork: bool, claude: Vec<String>) -> Result<Command3, String> {
     if fork {
@@ -140,14 +173,20 @@ fn desktop(fork: bool, claude: Vec<String>) -> Result<Command3, String> {
 /// The shell line the AppleScript launchers type into a new window, every
 /// word quoted with `shell_quote`.
 fn cd_and_claude(folder: &str, claude: &[String]) -> Result<String, String> {
-    // A line break would end the command early in the new window's shell;
-    // refuse rather than reason about it.
-    if folder.chars().any(char::is_control) {
-        return Err("Folder name has a line break; use --open-in here or tmux".to_string());
-    }
+    refuse_line_breaks(folder)?;
     let mut words = vec![shell_quote("claude")];
     words.extend(claude.iter().map(|a| shell_quote(a)));
     Ok(format!("cd {} && {}", shell_quote(folder), words.join(" ")))
+}
+
+/// The AppleScript launchers put the folder inside a string the new window
+/// types into a shell; a line break there would end the command early.
+/// Refuse rather than reason about it.
+fn refuse_line_breaks(folder: &str) -> Result<(), String> {
+    if folder.chars().any(char::is_control) {
+        return Err("Folder name has a line break; use --open-in here or tmux".to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -263,6 +302,55 @@ mod tests {
             String::from_utf8(out.stdout).unwrap().trim_end(),
             expected.to_str().unwrap()
         );
+    }
+
+    #[test]
+    fn ghostty_opens_a_new_window_through_open_with_separate_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a b 'q' $(x)");
+        std::fs::create_dir(&folder).unwrap();
+        let plan = plan(Launcher::Ghostty, &target(&folder, true)).unwrap();
+        assert_eq!(plan.program, "open");
+        let workdir = format!("--working-directory={}", folder.to_str().unwrap());
+        assert_eq!(
+            plan.args,
+            strings(&[
+                "-na",
+                "Ghostty.app",
+                "--args",
+                &workdir,
+                "-e",
+                "claude",
+                "--resume",
+                ID,
+                "--fork-session"
+            ])
+        );
+        assert_eq!(plan.mode, Mode::UntilOpened);
+    }
+
+    #[test]
+    fn rex_runs_the_quoted_command_in_a_new_tab_at_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(r#"it's "x" \ $(y)"#);
+        std::fs::create_dir(&folder).unwrap();
+        let plan = plan(Launcher::Rex, &target(&folder, false)).unwrap();
+        assert_eq!(plan.program, "osascript");
+        let command = format!("'claude' '--resume' '{ID}'");
+        assert_eq!(
+            plan.args,
+            strings(&[
+                "-e",
+                &format!(
+                    "tell application \"Rex\"\n    activate\n    run command {} at {}\nend tell",
+                    applescript_string(&command),
+                    applescript_string(folder.to_str().unwrap())
+                ),
+            ])
+        );
+        let line_break = dir.path().join("a\nb");
+        std::fs::create_dir(&line_break).unwrap();
+        assert!(super::plan(Launcher::Rex, &target(&line_break, false)).is_err());
     }
 
     #[test]
