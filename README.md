@@ -4,7 +4,6 @@
 are running, which are busy, how full each context window is, and how many
 tokens each has used. Press Enter on any session to open it again.
 
-[![CI](https://github.com/Abstract-Dex/cctop/actions/workflows/ci.yml/badge.svg)](https://github.com/Abstract-Dex/cctop/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 ![cctop showing six Claude Code sessions with context bars, trends and a detail pane](docs/images/cctop.png)
@@ -226,8 +225,7 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
-CI runs the last three on macOS and Linux for every push. Before you change
-anything, read:
+Keep the last three clean before you push. Before you change anything, read:
 
 - [`docs/adr/0002-read-only-local-no-secrets.md`](docs/adr/0002-read-only-local-no-secrets.md):
   the privacy rules every change must follow.
