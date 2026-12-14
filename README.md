@@ -229,7 +229,8 @@ cargo fmt --check
 CI runs the last three on macOS and Linux for every push. Before you change
 anything, read:
 
-- [`AGENTS.md`](AGENTS.md): the rules every change must follow.
+- [`docs/adr/0002-read-only-local-no-secrets.md`](docs/adr/0002-read-only-local-no-secrets.md):
+  the privacy rules every change must follow.
 - [`docs/PLAN.md`](docs/PLAN.md): scope and phases.
 - [`docs/data-sources.md`](docs/data-sources.md): every file cctop reads.
 - [`GLOSSARY.md`](GLOSSARY.md): the terms used in code and docs.
